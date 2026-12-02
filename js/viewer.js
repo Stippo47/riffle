@@ -119,6 +119,7 @@ export function openViewer({ items, at = 0, picks = null, opener = null, onClose
   const $ = sel => root.querySelector(sel);
   const stage = $('.viewer-stage'), media = $('.viewer-media'), img = $('img'), film = $('video'), inkSvg = $('.viewer-ink'), note = $('.viewer-note');
   film.muted = true; // the attribute alone doesn't always make it start on its own
+  let wantVoice = false; // its sound button was turned on, and not off since
 
   // ---------- where the picture sits. s, tx and ty are relative to it fitting the screen.
   let W = 0, H = 0, nw = 0, nh = 0, fw = 0, fh = 0, base = 1, s = 1, tx = 0, ty = 0;
@@ -229,7 +230,6 @@ export function openViewer({ items, at = 0, picks = null, opener = null, onClose
     nw = 0;
     img.classList.remove('ready');
     img.hidden = false;
-    const heard = !film.muted; // its sound was on: the next film with sound has it on too
     film.hidden = true;
     film.pause();
     film.muted = true;
@@ -261,7 +261,7 @@ export function openViewer({ items, at = 0, picks = null, opener = null, onClose
           film.hidden = false;
           img.hidden = true;
           if (filmHeard(film) && anyFilm) $('.viewer-voice').hidden = false; // one the deck didn't say has sound
-          const voiced = heard && !$('.viewer-voice').hidden;
+          const voiced = wantVoice && !$('.viewer-voice').hidden; // turned on here: on for each film with sound
           const left = filmLeft.get(it.filmKey || it.inkKey);
           if (start !== null && i === startAt) { film.currentTime = Math.min(start, film.duration || start); start = null; } // a moment brought to the notes
           else if (left) { // back where it was left
@@ -366,7 +366,7 @@ export function openViewer({ items, at = 0, picks = null, opener = null, onClose
   if (anyFilm) {
     $('.viewer-play').onclick = toggleFilm;
     // Its sound, on or off. Only one thing is heard at a time: see sound.js.
-    $('.viewer-voice').onclick = () => voiceFilm(film);
+    $('.viewer-voice').onclick = () => { wantVoice = voiceFilm(film); };
     film.addEventListener('volumechange', () => showVoice($('.viewer-voice'), film));
     // The frame rate, if the deck didn't say: the shortest gap between frames as the film plays is one frame.
     if (film.requestVideoFrameCallback) {
