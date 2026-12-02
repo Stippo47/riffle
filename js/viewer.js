@@ -2,6 +2,7 @@
 // and the X or a drag down to go back. It sits over everything, so its pinch can't reach the card's underneath.
 //
 // Films play here muted and looping. A tap pauses or plays, and the bar under them scrubs and slows them down.
+// A film with sound has a sound button on that bar. Turned on, it stays on going to the next film with sound.
 // A second row steps through one frame by frame. With the pen on, one finger draws and two still zoom and pan.
 // Strokes are kept as they're drawn, so a closed app keeps them, and on leaving a picture the drawing over it
 // becomes a photo on the comment it belongs to.
@@ -10,6 +11,7 @@
 // a tap drops one, and one finger still moves around a zoomed picture, so a spot can be zoomed into first.
 import { clamp, dragToClose, esc, icon, padBlur, padFocus, padHTML, padReady, padSet, tick } from './ui.js';
 import * as store from './store.js';
+import { filmHeard, showVoice, voiceFilm } from './sound.js';
 
 const MAX_ZOOM = 6;
 const DOUBLE_TAP_ZOOM = 2.5;
@@ -75,6 +77,7 @@ export function openViewer({ items, at = 0, picks = null, opener = null, onClose
         <button class="viewer-play" aria-label="Pause">${icon('pause')}</button>
         <div class="viewer-scrub" role="slider" tabindex="0" aria-label="Where in the film" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i class="vs-rail"><i class="vs-fill"></i></i><i class="vs-pins"></i><i class="vs-knob"></i></div>
         <button class="viewer-speed" aria-label="Speed">1×</button>
+        <button class="viewer-voice" aria-label="Sound on" aria-pressed="false" hidden>${icon('volume-x')}${icon('volume-2')}</button>
       </div>
       <div class="viewer-fine" hidden>
         <button class="viewer-step" data-step="-1" aria-label="Back one frame">${icon('frame-back')}</button>
@@ -204,7 +207,7 @@ export function openViewer({ items, at = 0, picks = null, opener = null, onClose
       $('.viewer-prev').disabled = i === 0;
       $('.viewer-next').disabled = i === items.length - 1;
     }
-    if (anyFilm) { $('.viewer-film').hidden = !it.video; $('.viewer-fine').hidden = !it.video; }
+    if (anyFilm) { $('.viewer-film').hidden = !it.video; $('.viewer-fine').hidden = !it.video; $('.viewer-voice').hidden = !(it.video && it.sound); }
     if (comments) $('.viewer-say').classList.toggle('has', !!(comments.text(i) || '').trim());
   };
   // Notes where the film showing now was, before it goes.
@@ -226,8 +229,10 @@ export function openViewer({ items, at = 0, picks = null, opener = null, onClose
     nw = 0;
     img.classList.remove('ready');
     img.hidden = false;
+    const heard = !film.muted; // its sound was on: the next film with sound has it on too
     film.hidden = true;
     film.pause();
+    film.muted = true;
     film.removeAttribute('src');
     root.classList.toggle('is-film', !!items[i].video);
     reset();
@@ -255,13 +260,15 @@ export function openViewer({ items, at = 0, picks = null, opener = null, onClose
           setSize(film.videoWidth, film.videoHeight);
           film.hidden = false;
           img.hidden = true;
+          if (filmHeard(film) && anyFilm) $('.viewer-voice').hidden = false; // one the deck didn't say has sound
+          const voiced = heard && !$('.viewer-voice').hidden;
           const left = filmLeft.get(it.filmKey || it.inkKey);
           if (start !== null && i === startAt) { film.currentTime = Math.min(start, film.duration || start); start = null; } // a moment brought to the notes
           else if (left) { // back where it was left
             film.currentTime = Math.min(left.t, film.duration || left.t);
             film.playbackRate = left.rate || 1;
-            if (!left.paused && !penOn && !pinOn) film.play().catch(() => {});
-          } else if (!penOn && !pinOn) film.play().catch(() => {}); // opened to pin, it waits on its first frame
+            if (!left.paused && !penOn && !pinOn) { if (voiced) voiceFilm(film); film.play().catch(() => {}); }
+          } else if (!penOn && !pinOn) { if (voiced) voiceFilm(film); film.play().catch(() => {}); } // opened to pin, it waits on its first frame
           syncFilm();
         };
         film.src = url;
@@ -292,6 +299,7 @@ export function openViewer({ items, at = 0, picks = null, opener = null, onClose
     keepInk();
     token++;
     film.pause();
+    film.muted = true;
     removeEventListener('resize', resized);
     root.remove();
     onClose();
@@ -357,6 +365,9 @@ export function openViewer({ items, at = 0, picks = null, opener = null, onClose
   film.addEventListener('loadedmetadata', () => syncPins()); // their marks along the bar need the film's length
   if (anyFilm) {
     $('.viewer-play').onclick = toggleFilm;
+    // Its sound, on or off. Only one thing is heard at a time: see sound.js.
+    $('.viewer-voice').onclick = () => voiceFilm(film);
+    film.addEventListener('volumechange', () => showVoice($('.viewer-voice'), film));
     // The frame rate, if the deck didn't say: the shortest gap between frames as the film plays is one frame.
     if (film.requestVideoFrameCallback) {
       const onFrame = (now, meta) => {

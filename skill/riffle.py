@@ -40,9 +40,9 @@ DECK_KINDS = {'report', 'questions', 'board'}
 TAG_WORDS = {'working': 'being worked on', 'first': 'answer first', 'waiting': 'waiting on you'}
 MINE_KIND_WORDS = {'idea': 'Idea', 'picture': 'Picture', 'link': 'Web link', 'card': 'Riffle card'}
 OPTION_FIELDS = {'id', 'label', 'text', 'image'}
-ITEM_FIELDS = {'id', 'label', 'text', 'image', 'thumb', 'video', 'audio', 'fps'}
+ITEM_FIELDS = {'id', 'label', 'text', 'image', 'thumb', 'video', 'audio', 'fps', 'filmSound'}
 PART_FIELDS = {'id', 'title', 'text', 'images', 'videos', 'audio'}
-VIDEO_FIELDS = {'src', 'poster', 'fps', 'sides'}
+VIDEO_FIELDS = {'src', 'poster', 'fps', 'sides', 'sound'}
 AUDIO_FIELDS = {'src', 'label'}
 ITEM_LABEL_LIMIT = 36
 PART_TITLE_LIMIT = 40  # one line on the card's face
@@ -86,8 +86,14 @@ THUMB_QUALITY = 72
 # Films play muted and looping on the phone, and come down like pictures, so they're kept small.
 VIDEO_TYPES = {'.mp4', '.m4v', '.mov', '.webm', '.mkv', '.avi'}
 VIDEO_AS_IS = {'.mp4', '.m4v'}
-VIDEO_LIMIT = 2_000_000  # bytes
-VIDEO_TRIES = [(1280, 26), (960, 29), (720, 32), (540, 35)]  # long side and quality, until it fits
+# Films stay sharp on a phone held close: a 1080x1920 game film keeps its full size if it can. At CRF 23 a
+# 2D cartoon game film runs about 2 Mbit/s, so 30-45 s is 8 MB or so; a longer one steps down until it fits.
+VIDEO_LIMIT = 12_000_000  # bytes
+VIDEO_LONG_SIDE = 1920  # an iPhone's screen is about 2556 tall, so this is near enough its own sharpness
+VIDEO_TRIES = [(1920, 23), (1920, 26), (1280, 24), (1280, 28), (960, 30)]  # long side and quality, until it fits
+VIDEO_SOUND_RATE = '128k'  # a film's sound, as AAC, stereo kept: music and effects, not just a voice
+VIDEO_SOUND_COPY = 192_000  # AAC already this small or smaller is kept as it is, not made again
+VIDEO_SILENT_DB = -80  # a sound track whose loudest moment is quieter than this is silence, and goes
 # Sound clips play when tapped, and all come down ahead of time, so they're kept small: mono, about 64 kbps.
 AUDIO_TYPES = {'.m4a', '.mp3', '.aac', '.wav', '.ogg', '.oga', '.opus', '.flac', '.aif', '.aiff', '.wma'}
 AUDIO_AS_IS = {'.m4a': 'aac', '.mp3': 'mp3'}  # what the phone plays, and the sound each should hold
@@ -677,12 +683,13 @@ def probe(path):
     ff = shutil.which('ffprobe')
     if not ff:
         return None
-    r = subprocess.run([ff, '-v', 'error', '-show_entries', 'stream=codec_type,codec_name,width,height,avg_frame_rate:format=duration', '-of', 'json', str(path)], capture_output=True, text=True, encoding='utf-8', errors='replace')
+    r = subprocess.run([ff, '-v', 'error', '-show_entries', 'stream=codec_type,codec_name,width,height,avg_frame_rate,bit_rate:format=duration', '-of', 'json', str(path)], capture_output=True, text=True, encoding='utf-8', errors='replace')
     try:
         info = json.loads(r.stdout)
     except ValueError:
         return None
     video = next((x for x in info.get('streams', []) if x.get('codec_type') == 'video'), None)
+    sound = next((x for x in info.get('streams', []) if x.get('codec_type') == 'audio'), None)
     if not video:
         return None
     try:
@@ -694,25 +701,59 @@ def probe(path):
         rate = float(top) / float(under or 1)
     except (ValueError, ZeroDivisionError):
         rate = 0
-    return {'codec': video.get('codec_name'), 'width': video.get('width'), 'height': video.get('height'), 'duration': length, 'fps': round(rate, 3) if 1 <= rate <= 240 else 0}
+    try:
+        sound_rate = int((sound or {}).get('bit_rate') or 0)
+    except ValueError:
+        sound_rate = 0
+    return {'codec': video.get('codec_name'), 'width': video.get('width'), 'height': video.get('height'), 'duration': length, 'fps': round(rate, 3) if 1 <= rate <= 240 else 0,
+            'sound': (sound or {}).get('codec_name'), 'sound_rate': sound_rate}
+
+
+def heard(path):
+    """Whether a film's sound track holds anything to hear. True if it can't tell: a quiet film keeps its sound."""
+    ffmpeg = shutil.which('ffmpeg')
+    if not ffmpeg:
+        return True
+    r = subprocess.run([ffmpeg, '-v', 'info', '-nostats', '-i', str(path), '-vn', '-map', '0:a:0', '-af', 'volumedetect', '-f', 'null', '-'], capture_output=True, text=True, encoding='utf-8', errors='replace')
+    m = re.search(r'max_volume:\s*(-?[\d.]+|-inf) dB', r.stderr)
+    if not m:
+        return True
+    return m.group(1) != '-inf' and float(m.group(1)) > VIDEO_SILENT_DB
 
 
 def make_film(source, target):
-    """Copies a film in, or turns it into a small muted H.264 mp4 the phone plays, under VIDEO_LIMIT. Returns the file."""
+    """Copies a film in, or turns it into an H.264 mp4 with AAC sound the phone plays, under VIDEO_LIMIT and no
+    bigger than VIDEO_LONG_SIDE. Its sound is kept; a track that's only silence goes. Returns the file."""
     target.parent.mkdir(parents=True, exist_ok=True)
     source = pathlib.Path(source)
     info = probe(source)
-    as_is = source.suffix.lower() in VIDEO_AS_IS and source.stat().st_size <= VIDEO_LIMIT and (info is None or info['codec'] == 'h264')
     ffmpeg = shutil.which('ffmpeg')
-    if as_is or not ffmpeg:
+    size = source.stat().st_size
+    if info is None or not ffmpeg:
         shutil.copyfile(source, target)
-        if not ffmpeg and source.stat().st_size > VIDEO_LIMIT:
-            print(f'  warning: {source.name} is {source.stat().st_size / 1e6:.1f} MB, over {VIDEO_LIMIT / 1e6:.0f} MB, and ffmpeg is not here to shrink it. It went up as it is.')
+        if not ffmpeg and (size > VIDEO_LIMIT or source.suffix.lower() not in VIDEO_AS_IS):
+            print(f'  warning: {source.name} is {size / 1e6:.1f} MB and ffmpeg is not here to make it a phone film. It went up as it is.')
         return target
+    sound = bool(info.get('sound')) and heard(source)
+    sound_ok = not sound or (info['sound'] == 'aac' and info.get('sound_rate', 0) <= VIDEO_SOUND_COPY)
+    picture_ok = source.suffix.lower() in VIDEO_AS_IS and info['codec'] == 'h264' and max(info.get('width') or 0, info.get('height') or 0) <= VIDEO_LONG_SIDE and size <= VIDEO_LIMIT
+    if picture_ok and sound_ok and (sound or not info.get('sound')):
+        shutil.copyfile(source, target)  # already what the phone wants
+        return target
+    # The sound as it is if it's small AAC, else made again; none at all if there's nothing to hear.
+    sound_args = (['-c:a', 'copy'] if sound_ok else ['-c:a', 'aac', '-b:a', VIDEO_SOUND_RATE]) if sound else ['-an']
+    maps = ['-map', '0:v:0'] + (['-map', '0:a:0'] if sound else [])
+    if picture_ok:  # only the sound needs changing: the picture is copied, not made again
+        r = subprocess.run([ffmpeg, '-y', '-v', 'error', '-i', str(source), *maps, '-c:v', 'copy', *sound_args, '-movflags', '+faststart', str(target)],
+                           capture_output=True, text=True, encoding='utf-8', errors='replace')
+        if r.returncode:
+            die(f'ffmpeg could not turn {source.name} into an mp4:\n{r.stderr.strip()[:600]}')
+        if target.stat().st_size <= VIDEO_LIMIT:
+            return target
     for long_side, quality in VIDEO_TRIES:
         fit = f"scale='min({long_side},iw)':'min({long_side},ih)':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2"
-        r = subprocess.run([ffmpeg, '-y', '-v', 'error', '-i', str(source), '-an', '-c:v', 'libx264', '-preset', 'medium', '-crf', str(quality),
-                            '-pix_fmt', 'yuv420p', '-vf', fit, '-movflags', '+faststart', str(target)], capture_output=True, text=True, encoding='utf-8', errors='replace')
+        r = subprocess.run([ffmpeg, '-y', '-v', 'error', '-i', str(source), *maps, '-c:v', 'libx264', '-preset', 'slow', '-crf', str(quality),
+                            '-pix_fmt', 'yuv420p', '-vf', fit, *sound_args, '-movflags', '+faststart', str(target)], capture_output=True, text=True, encoding='utf-8', errors='replace')
         if r.returncode:
             die(f'ffmpeg could not turn {source.name} into an mp4:\n{r.stderr.strip()[:600]}')
         if target.stat().st_size <= VIDEO_LIMIT:
@@ -833,10 +874,17 @@ def bring_images(cards, base, pack, deck_id):
                 f['poster'] = f'img/poster/{poster.name}'
             else:
                 print(f'  warning: no poster for {f["src"]}, since ffmpeg is not here. The phone shows its first frame instead.')
-        # Its frame rate, read from the film itself, so the phone can step it frame by frame from the first tap.
-        rate = (probe(DATA / 'packs' / pack / f['src']) or {}).get('fps')
+        # Its frame rate, read from the film itself, so the phone can step it frame by frame from the first tap,
+        # and whether it has sound, so the phone shows a sound button on it.
+        info = probe(DATA / 'packs' / pack / f['src']) or {}
+        rate = info.get('fps')
         if rate:
             f['fps'] = int(rate) if float(rate).is_integer() else rate
+        if info.get('sound'):
+            f['sound'] = True
+        else:
+            f.pop('sound', None)
+        weighed.append(f['src'])
         return f
 
     def bring_sound(entry, heard):
@@ -851,7 +899,7 @@ def bring_images(cards, base, pack, deck_id):
         return s if isinstance(entry, dict) else s['src']
 
     for c in cards:
-        heard = []
+        heard, weighed = [], []
         if c.get('images'):
             c['images'] = [bring(i) for i in c['images']]
         if c.get('videos'):
@@ -875,6 +923,10 @@ def bring_images(cards, base, pack, deck_id):
                 it['video'] = f['src']
                 if f.get('fps'):
                     it['fps'] = f['fps']
+                if f.get('sound'):
+                    it['filmSound'] = True
+                else:
+                    it.pop('filmSound', None)
                 if not it.get('image') and f.get('poster'):
                     it['image'] = f['poster']  # its poster is the picture a board shows and the pen draws on
             if it.get('audio'):
@@ -888,7 +940,16 @@ def bring_images(cards, base, pack, deck_id):
         if seen:
             size = lambda key: sum((DATA / 'packs' / pack / it[key]).stat().st_size for it in items if it.get(key))
             n_films = sum(1 for it in items if it.get('video'))
-            print(f'  {c.get("id")}: {len(seen)} pictures{f", {n_films} of them films" if n_films else ""}, {size("thumb") / 1e6:.1f} MB of thumbnails up front, and {(size("image") + size("video")) / len(seen) / 1e6:.2f} MB for each one looked at')
+            n_voiced = sum(1 for it in items if it.get('filmSound'))
+            biggest = max(((DATA / 'packs' / pack / it['video']).stat().st_size for it in items if it.get('video')), default=0)
+            films_said = f', {n_films} of them films ({n_voiced} with sound, the biggest {biggest / 1e6:.1f} MB)' if n_films else ''
+            print(f'  {c.get("id")}: {len(seen)} pictures{films_said}, {size("thumb") / 1e6:.1f} MB of thumbnails up front, and {(size("image") + size("video")) / len(seen) / 1e6:.2f} MB for each one looked at')
+        if weighed:
+            on_card = [p for p in dict.fromkeys(weighed) if not any(it.get('video') == p for it in items)]
+            if on_card:  # a board's films come down only when looked at, and are said above
+                sizes = [(DATA / 'packs' / pack / p).stat().st_size for p in on_card]
+                voiced = sum(1 for p in on_card if (probe(DATA / 'packs' / pack / p) or {}).get('sound'))
+                print(f'  {c.get("id")}: {len(sizes)} film{"" if len(sizes) == 1 else "s"}, {sum(sizes) / 1e6:.1f} MB in all up front, the biggest {max(sizes) / 1e6:.1f} MB, {voiced} with sound')
         if heard:
             sizes = [(DATA / 'packs' / pack / p).stat().st_size for p in dict.fromkeys(heard)]  # one used twice counts once
             print(f'  {c.get("id")}: {len(sizes)} sound clip{"" if len(sizes) == 1 else "s"}, {sum(sizes) / 1e3:.0f} KB in all up front, the biggest {max(sizes) / 1e3:.0f} KB')

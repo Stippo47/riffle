@@ -768,6 +768,15 @@ canvas.confetti{position:absolute;inset:0;width:100%;height:100%;pointer-events:
 .clip.paused .clip-play{display:flex}
 .clip-big{position:absolute;right:6px;bottom:6px;width:42px;height:42px;border-radius:50%;background:rgba(0,0,0,.55);color:#fff;display:flex;align-items:center;justify-content:center}
 .clip-big svg{width:20px;height:20px;fill:none;stroke:currentColor}
+/* A film with sound: a button in its bottom-left corner turns the sound on, and lights up while it's heard. */
+.clip-snd{position:absolute;left:6px;bottom:6px;height:42px;padding:0 13px 0 11px;border-radius:21px;background:rgba(0,0,0,.6);color:#fff;display:none;align-items:center;gap:6px;font-size:14px;font-weight:700}
+.clip-snd::after{content:"Sound"}
+.clip-snd.on{background:#fff;color:#000}
+.clip-snd.on::after{content:"On"}
+.clip.voiced .clip-snd{display:flex}
+.clip-snd svg,.viewer-voice svg{width:20px;height:20px;fill:none;stroke:currentColor}
+.clip-snd svg+svg,.clip-snd.on svg:first-child,.viewer-voice svg+svg,.viewer-voice.on svg:first-child{display:none}
+.clip-snd.on svg+svg,.viewer-voice.on svg+svg{display:block}
 .clip.missing::after{content:"This film comes down when there is signal.";position:absolute;left:8px;right:56px;bottom:10px;font-size:13px;line-height:1.25;color:#fff;background:rgba(0,0,0,.6);padding:5px 8px;border-radius:6px}
 .bp-film,.bt-film{position:absolute;left:4px;bottom:4px;width:22px;height:22px;border-radius:50%;background:rgba(0,0,0,.62);color:#fff;display:flex;align-items:center;justify-content:center;pointer-events:none}
 .bp-film svg,.bt-film svg{width:11px;height:11px;fill:currentColor;stroke:none;margin-left:1px}
@@ -823,6 +832,9 @@ canvas.confetti{position:absolute;inset:0;width:100%;height:100%;pointer-events:
 .viewer-film{display:flex;align-items:center;gap:8px}
 .viewer-play,.viewer-speed{flex:none;height:44px;display:flex;align-items:center;justify-content:center;border-radius:12px;background:rgba(255,255,255,.12);color:#fff}
 .viewer-play{width:52px}
+.viewer-voice{flex:none;width:52px;height:44px;display:flex;align-items:center;justify-content:center;border-radius:12px;background:rgba(255,255,255,.12);color:#fff}
+.viewer-voice.on{background:#fff;color:#000}
+.viewer-voice[hidden]{display:none}
 .viewer-play svg{width:22px;height:22px;fill:currentColor;stroke:none}
 .viewer-speed{width:54px;font-size:16px;font-weight:700;font-variant-numeric:tabular-nums}
 /* The film's bar: the whole row takes a finger, with a big knob, and a touch anywhere jumps there. */
