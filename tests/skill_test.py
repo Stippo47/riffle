@@ -243,11 +243,15 @@ ok(code == 0 and 'Nothing changed' in out, 'sending it again from where it is ch
 print('Films')
 have_ffmpeg = bool(shutil.which('ffmpeg'))
 if have_ffmpeg:
-    def film(name, *extra, seconds=2, size='480x270'):
-        subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', f'testsrc2=size={size}:rate=24', '-t', str(seconds), *extra, str(work / 'd' / name)], check=True)
+    def film(name, *extra, seconds=2, size='480x270', sound=None):
+        heard = ['-f', 'lavfi', '-i', sound] if sound else []
+        subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', f'testsrc2=size={size}:rate=24', *heard, '-t', str(seconds), *extra, str(work / 'd' / name)], check=True)
     film('walk.mp4', '-pix_fmt', 'yuv420p', '-c:v', 'libx264')
     film('turn.mov', '-c:v', 'mpeg4', '-q:v', '2', size='1920x1080', seconds=3)
     film('idle.mp4', '-pix_fmt', 'yuv420p', '-c:v', 'libx264')
+    film('talk.mov', '-c:v', 'mpeg4', '-q:v', '2', '-c:a', 'pcm_s16le', sound='sine=frequency=440:sample_rate=48000')
+    film('hum.mp4', '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-c:a', 'aac', '-b:a', '96k', sound='sine=frequency=220:sample_rate=48000')
+    film('hush.mp4', '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-c:a', 'aac', sound='anullsrc=r=48000:cl=stereo')
     Image.new('RGB', (480, 270), (250, 200, 0)).save(work / 'd' / 'my-poster.png')
     films_card = {**good_card('films'), 'kind': 'report', 'pick': None, 'videos': ['walk.mp4', {'src': 'turn.mov'}, {'src': 'idle.mp4', 'poster': 'my-poster.png'}]}
     film_board = {**board, 'id': 'clips', 'pick': ['w'], 'items': [{'id': 'w', 'label': 'Walk', 'video': 'walk.mp4'}, {'id': 'p', 'label': 'A picture', 'image': 'tree1.png'}]}
@@ -259,10 +263,11 @@ if have_ffmpeg:
     ok(code == 0 and vids[0] == {'src': 'img/films-walk.mp4', 'poster': 'img/poster/films-walk.jpg', 'fps': 24}, 'a film comes in with a poster made from it, and its frame rate, for stepping it frame by frame', (out, vids))
     ok((clone / 'packs/proj/img/films-walk.mp4').read_bytes() == (work / 'd/walk.mp4').read_bytes(), 'a small mp4 is left as it is')
     turned = clone / 'packs/proj/img/films-turn.mp4'
-    ok(vids[1]['src'] == 'img/films-turn.mp4' and turned.exists() and turned.stat().st_size <= 2_000_000, 'another kind of film becomes a small mp4', vids[1])
-    probed = subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_name,width,height,codec_type', '-of', 'json', str(turned)], capture_output=True, text=True).stdout
-    streams = json.loads(probed)['streams']
-    ok(all(st['codec_type'] == 'video' for st in streams) and streams[0]['codec_name'] == 'h264' and max(streams[0]['width'], streams[0]['height']) <= 1280, 'H.264, with no sound, no bigger than a phone needs', streams)
+    ok(vids[1]['src'] == 'img/films-turn.mp4' and turned.exists() and turned.stat().st_size <= 12_000_000, 'another kind of film becomes an mp4 the phone plays', vids[1])
+    streams_of = lambda f: json.loads(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_name,width,height,codec_type', '-of', 'json', str(f)], capture_output=True, text=True).stdout)['streams']
+    streams = streams_of(turned)
+    ok(all(st['codec_type'] == 'video' for st in streams) and streams[0]['codec_name'] == 'h264' and (streams[0]['width'], streams[0]['height']) == (1920, 1080), 'H.264 at its own size, up to 1920, with no sound since it had none', streams)
+    ok('sound' not in vids[1], 'and nothing says it has sound', vids[1])
     ok(vids[2]['poster'] == 'img/films-my-poster.jpg', 'a poster of its own is kept, like a picture', vids[2])
     with Image.open(clone / 'packs/proj/img/poster/films-walk.jpg') as im:
         ok(im.size == (480, 270), 'the poster is a full frame of the film', im.size)
@@ -274,6 +279,23 @@ if have_ffmpeg:
     ok(code == 0 and 'Nothing changed' in out, 'sending it again from where it is changes nothing', out)
     code, out = run('fit', str(work / 'd/films.json'))
     ok('films: fits' in out, 'a card with films still fits', out)
+
+    print('Films with sound')
+    voiced = {**good_card('voiced'), 'kind': 'report', 'pick': None, 'videos': ['talk.mov', 'hum.mp4', 'hush.mp4'], 'parts': [{'id': 'p1', 'title': 'A part', 'videos': ['hum.mp4']}]}
+    voiced_board = {**board, 'id': 'voiced-board', 'pick': None, 'items': [{'id': 'h', 'label': 'Hum', 'video': 'hum.mp4'}, {'id': 's', 'label': 'Hush', 'video': 'hush.mp4'}]}
+    code, out = run('deck', str(write('d/voiced.json', deck(voiced, voiced_board))), '--pack', 'proj', '--quiet')
+    sentv = json.loads((clone / 'packs/proj/decks/voiced.json').read_text(encoding='utf-8'))['cards']
+    vv = sentv[0]['videos']
+    talk = streams_of(clone / 'packs/proj' / vv[0]['src'])
+    ok(code == 0 and vv[0].get('sound') is True and [st['codec_name'] for st in talk] == ['h264', 'aac'], 'a film keeps its sound, made AAC, and says so', (out, vv[0], talk))
+    ok(vv[1].get('sound') is True and (clone / 'packs/proj' / vv[1]['src']).read_bytes() == (work / 'd/hum.mp4').read_bytes(), 'a small H.264 film with AAC sound is left as it is', vv[1])
+    ok('sound' not in vv[2] and [st['codec_type'] for st in streams_of(clone / 'packs/proj' / vv[2]['src'])] == ['video'], 'a sound track of only silence goes, and no sound button with it', vv[2])
+    ok(sentv[0]['parts'][0]['videos'][0].get('sound') is True, 'a part\'s film keeps its sound too', sentv[0]['parts'])
+    vitems = sentv[1]['items']
+    ok(vitems[0].get('filmSound') is True and 'filmSound' not in vitems[1], 'a board item\'s film says whether it has sound', vitems)
+    ok('3 films' in out and 'with sound' in out and 'MB in all up front' in out, 'riffle deck says what a card\'s films weigh', out)
+    code, out = run('check', str(clone / 'packs/proj/decks/voiced.json'), '--pack', 'proj')
+    ok(code == 0 and 'ignores' not in out, 'the fields it writes pass the check', out)
 else:
     print('  (ffmpeg is not installed here, so the film tests were skipped)')
 write('d/notafilm.txt', 'x')

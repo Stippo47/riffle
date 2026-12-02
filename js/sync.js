@@ -10,6 +10,7 @@ const PICTURE_TYPES = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png',
 const isFilm = path => /\.(mp4|m4v|mov|webm)$/i.test(path);
 const CALL_TIMEOUT = 25000, STUCK_AFTER = 40000, STREAK_LIMIT = 3;
 const PHOTO_TIMEOUT = 120000, PHOTO_KEEP_DAYS = 30, PICTURE_TIMEOUT = 60000;
+const FILM_TIMEOUT = 240000; // a sharp film with sound can be 12 MB: four minutes is enough for that on a slow signal
 
 // A local test server can stand in for GitHub, but only on this computer.
 const isLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
@@ -458,7 +459,7 @@ const pictureUrls = new Map();
 function fetchFile(path, sha, key) {
   if (fetching.has(path)) return fetching.get(path);
   const job = (async () => {
-    const blob = await call(`/repos/${FULL}/git/blobs/${sha}`, key, { accept: 'application/vnd.github.raw+json', timeout: PICTURE_TIMEOUT });
+    const blob = await call(`/repos/${FULL}/git/blobs/${sha}`, key, { accept: 'application/vnd.github.raw+json', timeout: isFilm(path) ? FILM_TIMEOUT : PICTURE_TIMEOUT });
     if (!blob.ok) throw new Error(String(blob.status));
     // GitHub labels raw files as its own type, so a picture gets its real one back.
     const data = path.endsWith('.json') ? await blob.text() : new Blob([await blob.arrayBuffer()], { type: PICTURE_TYPES[path.split('.').pop().toLowerCase()] || 'application/octet-stream' });

@@ -9,7 +9,7 @@ import { openViewer } from './viewer.js';
 import { countWords, discardPhoto, drawStrip, photoButton, saveDrawing, savePhoto, stripError } from './photos.js';
 import { addressOf, linkButton, linkify, linksIn, linkText, paraLinks, plainLinks, splitAddress } from './links.js';
 import { photoUrl } from './photos.js';
-import { readySounds, stopSound, toggleSound } from './sound.js';
+import { filmHeard, quietFilm, readySounds, showVoice, stopSound, toggleSound, voiceFilm } from './sound.js';
 
 const DIRS = ['right', 'left', 'down', 'up'];
 const UNIT = { right: [1, 0], left: [-1, 0], up: [0, -1], down: [0, 1] };
@@ -31,13 +31,23 @@ const withPictures = (pics, drawnOn = {}) => {
   return { images: pics.map(photoPath), ...(Object.keys(drawings).length ? { drawings } : {}) };
 };
 
-// A film on a card, a part or a board: a path, or { src, poster, fps }.
+// A film on a card, a part or a board: a path, or { src, poster, fps, sound }. `sound` says it has some to hear.
 export const videoOf = v => (typeof v === 'string' ? { src: v } : v && v.src ? v : null);
 const videosOf = holder => (holder.videos || []).map(videoOf).filter(Boolean);
 // A sound clip on a card or a part: a path, or { src, label }. A board item's `audio` makes it a sound.
 export const soundOf = a => (typeof a === 'string' && a ? { src: a } : a && a.src ? a : null);
 const soundsOf = holder => [].concat(holder.audio || []).map(soundOf).filter(Boolean);
 const itemSound = it => soundOf(it && it.audio);
+// A film's sound button shows whether it's heard, whatever muted it. One the deck didn't say has sound
+// gets its button once the phone finds a sound track in it.
+document.addEventListener('volumechange', e => {
+  const clip = e.target.closest && e.target.closest('.clip');
+  if (clip) showVoice(clip.querySelector('.clip-snd'), e.target);
+}, true);
+document.addEventListener('loadedmetadata', e => {
+  const clip = e.target.closest && e.target.closest('.clip');
+  if (clip && filmHeard(e.target)) clip.classList.add('voiced');
+}, true);
 const PART_MARKS = ['right', 'left', 'down'];
 // A part's mark in the card's own words, without the shouting: Good, Problem, Decent
 const partWord = (card, m) => { const w = (KINDS[card.kind] || KINDS.question)[m] || ''; return w === 'IDK' ? w : w.charAt(0) + w.slice(1).toLowerCase(); };
@@ -54,10 +64,12 @@ export function mediaHTML(holder, images = () => null) {
   const pinBtn = `<button class="m-pin" data-act="mediapin" aria-label="Pin a spot on it">${icon('pin')}</button>`;
   const clips = videosOf(holder).map(v => {
     const src = images(v.src), poster = v.poster ? images(v.poster) : null;
-    return `<div class="clip paused" data-path="${esc(v.src)}"${v.poster ? ` data-poster="${esc(v.poster)}"` : ''}${+v.fps ? ` data-fps="${+v.fps}"` : ''}>
+    // A film with sound has a sound button. It starts muted: see voiceFilm in sound.js.
+    return `<div class="clip paused${v.sound ? ' voiced' : ''}" data-path="${esc(v.src)}"${v.poster ? ` data-poster="${esc(v.poster)}"` : ''}${+v.fps ? ` data-fps="${+v.fps}"` : ''}>
       <video${src ? ` src="${esc(src)}${poster ? '' : '#t=0.01'}"` : ''}${poster ? ` poster="${esc(poster)}"` : ''} muted loop playsinline preload="metadata" disablepictureinpicture></video>
       <i class="clip-play">${icon('play')}</i>
       ${pinBtn}
+      <button class="clip-snd" data-act="clipsound" aria-label="Sound on" aria-pressed="false">${icon('volume-x')}${icon('volume-2')}</button>
       <button class="clip-big" data-act="clipbig" aria-label="Watch it full screen">${icon('maximize-2')}</button>
     </div>`;
   });
@@ -593,6 +605,7 @@ export class DeckView {
     if (this.unwatchBring) this.unwatchBring();
     hidePill();
     stopSound();
+    quietFilm();
     if (this.partsObserver) this.partsObserver.disconnect();
     if (this.openPart) this.closePartPad();
     this.closeSoundSay();
@@ -692,7 +705,7 @@ export class DeckView {
       const link = e.target.closest('.rlink');
       if (link) { e.preventDefault(); this.follow(link.dataset.addr); return; }
       if (e.target.closest('.weblink')) return; // a web address opens as any link does
-      const shown = !e.target.closest('.clip-big, .m-pin') && e.target.closest('.back-scroll img, .back-scroll .clip, .partsview img.mpic, .partsview .clip');
+      const shown = !e.target.closest('.clip-big, .m-pin, .clip-snd') && e.target.closest('.back-scroll img, .back-scroll .clip, .partsview img.mpic, .partsview .clip');
       if (shown) {
         if (shown.classList.contains('clip')) this.toggleClip(shown);
         else this.viewMedia(shown);
@@ -797,6 +810,7 @@ export class DeckView {
       rmphoto: () => this.dropPhoto(btn.dataset.photoId, btn.dataset.where, btn),
       keepgoing: () => this.deal(),
       clipbig: () => this.viewMedia(btn.closest('.clip')),
+      clipsound: () => this.voiceClip(btn.closest('.clip')),
       mediapin: () => this.viewMedia(btn.closest('.clip') || btn.closest('.mpicw').querySelector('img'), null, { pin: true }),
       sound: () => toggleSound(btn, () => pictureUrl(this.pack.id, btn.dataset.path)),
       soundsay: () => this.openSoundSay(btn.closest('.sndline')),
@@ -841,7 +855,7 @@ export class DeckView {
     // Held still on a picture or a film on the back for about half a second.
     const onDown = e => {
       const m = e.target.closest && e.target.closest('.back-scroll img.mpic, .back-scroll .clip');
-      if (!m || e.target.closest('.clip-big') || !this.flipped || !this.topNode() || !this.topNode().contains(m)) return;
+      if (!m || e.target.closest('.clip-big, .clip-snd') || !this.flipped || !this.topNode() || !this.topNode().contains(m)) return;
       const x0 = e.clientX, y0 = e.clientY;
       const stop = () => {
         clearTimeout(timer);
@@ -948,7 +962,7 @@ export class DeckView {
       const holder = (partId && (card.parts || []).find(x => x.id === partId)) || card;
       const items = [
         ...(holder.images || []).map(path => ({ path, full: () => pictureUrl(this.pack.id, path) })),
-        ...videosOf(holder).map(v => ({ path: v.src, fps: v.fps, full: () => (v.poster ? pictureUrl(this.pack.id, v.poster) : null), video: () => pictureUrl(this.pack.id, v.src) })),
+        ...videosOf(holder).map(v => ({ path: v.src, fps: v.fps, sound: !!v.sound, full: () => (v.poster ? pictureUrl(this.pack.id, v.poster) : null), video: () => pictureUrl(this.pack.id, v.src) })),
       ].map(it => ({ ...it, inkKey: this.inkKeyOf(cardId, partId, it.path), on: it.path, pin: { on: it.path } }));
       this.viewing = items;
       openViewer({ items, at: Math.max(0, items.findIndex(it => it.path === (pic || film))), start: film ? +q.get('t') || 0 : null, ink: this.inkFor(cardId, partId), pins: this.pinsFor(cardId, partId), comments: this.saysFor(cardId, partId), onClose: () => this.saysChanged(cardId) });
@@ -1072,6 +1086,7 @@ export class DeckView {
   deal() {
     this.closeSoundSay();
     stopSound(); // a clip belongs to the card it was on
+    quietFilm(); // and so does a film's sound
     const ids = this.s.order.slice(0, 3);
     for (const [id, node] of this.nodes) {
       if (!ids.includes(id)) { node.remove(); this.nodes.delete(id); }
@@ -1384,7 +1399,7 @@ export class DeckView {
         text: it.text,
         thumb: () => pictureUrl(this.pack.id, it.thumb),
         full: () => pictureUrl(this.pack.id, it.image || (film && film.poster)),
-        ...(film ? { video: () => pictureUrl(this.pack.id, film.src), fps: it.fps || film.fps } : {}),
+        ...(film ? { video: () => pictureUrl(this.pack.id, film.src), fps: it.fps || film.fps, sound: !!(it.filmSound || film.sound) } : {}),
         inkKey: this.inkKeyOf(card.id, null, it.id),
         on: `${it.label || it.id} (${it.image || (film && film.src) || it.id})`,
         pin: { item: it.id, on: (film && film.src) || it.image || it.id },
@@ -1552,6 +1567,7 @@ export class DeckView {
     // The card's own pictures, or one part's: never both, so a drawing goes on the right comment.
     const all = [...box.querySelectorAll('img.mpic, .clip')].filter(x => section || !x.closest('.part'));
     for (const v of box.querySelectorAll('.clip video')) v.pause();
+    quietFilm(); // the full-screen look has its own sound button
     this.viewing = all.map(x => {
       const path = x.dataset.path;
       const inkKey = this.inkKeyOf(card.id, partId, path);
@@ -1560,7 +1576,7 @@ export class DeckView {
       return {
         full: () => (x.dataset.poster ? pictureUrl(this.pack.id, x.dataset.poster) : null),
         video: async () => (v.currentSrc && v.currentSrc.startsWith('blob:') ? v.currentSrc.split('#')[0] : pictureUrl(this.pack.id, path)),
-        inkKey, on: path, pin: { on: path }, fps: +x.dataset.fps || 0,
+        inkKey, on: path, pin: { on: path }, fps: +x.dataset.fps || 0, sound: x.classList.contains('voiced'),
       };
     });
     const view = this.openViewerKeepingWords({
@@ -1712,6 +1728,14 @@ export class DeckView {
     }
   }
 
+  // A tap on a film's sound button: its sound on, playing it if it was paused, or off again. Only one
+  // thing is heard at a time. See voiceFilm in sound.js.
+  voiceClip(clip) {
+    if (!clip) return;
+    const v = clip.querySelector('video');
+    if (voiceFilm(v)) { delete clip.dataset.stopped; this.startClip(clip); }
+  }
+
   // A film that hadn't come down yet is fetched the first time it's wanted.
   async startClip(clip) {
     const v = clip.querySelector('video');
@@ -1722,7 +1746,6 @@ export class DeckView {
       if (!v.poster && clip.dataset.poster) pictureUrl(this.pack.id, clip.dataset.poster).then(u => { if (u) v.poster = u; });
     }
     clip.classList.remove('missing');
-    v.muted = true;
     v.play().then(() => clip.classList.remove('paused')).catch(() => clip.classList.add('paused'));
   }
 
@@ -2189,7 +2212,7 @@ export class DeckView {
     if (!on) this.closeSoundSay();
     // Sounds are on the back. Turning to it finds any not yet found, so a tap can start one at once.
     if (on) readySounds(top, el => pictureUrl(this.pack.id, el.dataset.path));
-    else stopSound();
+    else { stopSound(); quietFilm(); }
     this.flipped = on;
     this.table.classList.toggle('flipped', on);
     this.root.classList.toggle('reading', on && this.hasParts(this.topCard()));
@@ -2556,6 +2579,7 @@ export class DeckView {
 
   showOverview() {
     stopSound();
+    quietFilm();
     this.toggleNotes(false);
     if (this.composing) this.closeComposer();
     const cur = this.topId();

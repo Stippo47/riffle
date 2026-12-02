@@ -2,7 +2,8 @@
 """Makes a made-up board through the real `riffle deck`, in a throwaway repo, and prints the clone's
 path. It never touches the real data repo. Run by tests/e2e.mjs: make_board.py <folder> <count> [media|sound]
 With `media` it makes a pack of films, parts and a board mixing films and pictures instead. With `sound` it
-makes a pack with sound on a card, a part and a board. Both need ffmpeg."""
+makes a pack with sound on a card, a part and a board, and a deck of films with sound of their own on a card,
+a part and a board. Both need ffmpeg."""
 import json
 import os
 import pathlib
@@ -147,15 +148,43 @@ if sound:
     }
     sound_file = work / 'sound.json'
     sound_file.write_text(json.dumps(sounds), encoding='utf-8')
+
+    # Films with sound of their own: a tone under moving bars, one to be made into an mp4, one with none,
+    # and one whose sound track is only silence.
+    def film(name, *extra, sound=None, size='640x360'):
+        heard = ['-f', 'lavfi', '-i', sound] if sound else []
+        subprocess.run(['ffmpeg', '-y', '-v', 'error', '-f', 'lavfi', '-i', f'testsrc2=size={size}:rate=24', *heard, '-t', '4', *extra, str(source / name)], check=True)
+    film('loud.mp4', '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-c:a', 'aac', '-b:a', '96k', sound='sine=frequency=440:sample_rate=48000')
+    film('loud-part.mov', '-c:v', 'mpeg4', '-q:v', '3', '-c:a', 'pcm_s16le', sound='sine=frequency=330:sample_rate=48000', size='480x480')
+    film('quiet.mp4', '-pix_fmt', 'yuv420p', '-c:v', 'libx264')
+    film('hush.mp4', '-pix_fmt', 'yuv420p', '-c:v', 'libx264', '-c:a', 'aac', sound='anullsrc=r=48000:cl=stereo')
+    film_sounds = {
+        'title': 'Films with sound',
+        'topic': 'voices',
+        'order': 2,
+        'cards': [
+            {'id': 'fsound', 'kind': 'report', 'title': 'A film with sound', 'text': 'One film has sound, one has none, and there is a sound clip too.', 'why': 'Flip it to watch and listen.',
+             'videos': ['source/loud.mp4', 'source/quiet.mp4'], 'audio': ['source/hello.wav']},
+            {'id': 'fsparts', 'kind': 'report', 'title': 'In parts', 'text': 'A part with a film with sound.', 'why': 'To hear it there.',
+             'parts': [{'id': 'p1', 'title': 'A film', 'text': 'It has sound.', 'videos': ['source/loud-part.mov']}]},
+            {'id': 'fsboard', 'kind': 'board', 'title': 'Films to hear', 'text': 'Which sounds right?', 'why': 'Open one to hear it.', 'pick': ['v1'],
+             'items': [{'id': 'v1', 'label': 'Loud', 'video': 'source/loud.mp4'}, {'id': 'v2', 'label': 'Quiet', 'video': 'source/quiet.mp4'}, {'id': 'v3', 'label': 'Hush', 'video': 'source/hush.mp4'}]},
+        ],
+    }
+    film_sound_file = work / 'filmsound.json'
+    film_sound_file.write_text(json.dumps(film_sounds), encoding='utf-8')
     steps = (['pack', 'sp', '--title', 'Sound pack', '--color', '#7a5be0'],
              ['topic', 'voices', '--pack', 'sp', '--title', 'Voices'],
+             ['deck', str(film_sound_file), '--pack', 'sp', '--quiet'],
              ['deck', str(sound_file), '--pack', 'sp', '--quiet'])
 
 env = {**os.environ, 'RIFFLE_DATA': str(clone), 'HOME': str(home), 'USERPROFILE': str(home), 'PYTHONIOENCODING': 'utf-8'}
 riffle = ROOT / 'skill' / 'riffle.py'
+said = ''
 for args in steps:
     r = subprocess.run([sys.executable, str(riffle), *args], cwd=work, capture_output=True, text=True, encoding='utf-8', env=env)
     if r.returncode:
         sys.exit(r.stdout + r.stderr)
     last = r.stdout
-print(json.dumps({'clone': str(clone), 'said': last}))
+    said += r.stdout
+print(json.dumps({'clone': str(clone), 'said': last, 'saidAll': said}))

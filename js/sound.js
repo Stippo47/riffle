@@ -90,6 +90,7 @@ function watch(p) {
 }
 
 function go(p) {
+  quietFilm(); // a clip and a film's sound never play over each other
   p.want = true;
   p.at = p.audio.currentTime;
   p.moved = performance.now();
@@ -157,5 +158,50 @@ export function readySounds(root, urlOf) {
 // The clip going or paused now, if there is one: its button and its <audio>.
 export const soundNow = () => (now ? { el: now.el, audio: now.audio } : null);
 
+// ---------- a film's own sound
+//
+// Films start muted, since an iPhone only starts a film by itself when it's silent. A film that has sound
+// has a sound button: a tap turns its sound on, and plays it if it was paused. Only one thing is heard at
+// a time: turning a film's sound on stops any clip and mutes any other film, and starting a clip mutes the
+// film. Each sound button shows whether its film is heard, from the film itself, so whatever mutes a film
+// (leaving its card, another film, a clip) turns its button back too.
+let loud = null; // the <video> being heard, if one is
+
+// Mutes the film being heard, if one is.
+export function quietFilm() {
+  const v = loud;
+  loud = null;
+  if (v) v.muted = true;
+}
+
+// A tap on a film's sound button: its sound on, or off again. Says whether it's now heard.
+export function voiceFilm(video) {
+  if (!video) return false;
+  if (!video.muted) { video.muted = true; if (loud === video) loud = null; return false; }
+  stopSound();
+  quietFilm();
+  video.muted = false;
+  loud = video;
+  // A phone that won't start it with sound, outside the tap, gets it back muted: the next tap tries again.
+  if (video.paused) video.play().catch(e => { if (loud === video && e && e.name === 'NotAllowedError') { quietFilm(); video.play().catch(() => {}); } });
+  return true;
+}
+
+// Shows on a sound button whether its film is heard.
+export function showVoice(btn, video) {
+  if (!btn || !video) return;
+  const on = !video.muted;
+  btn.classList.toggle('on', on);
+  btn.setAttribute('aria-pressed', String(on));
+  btn.setAttribute('aria-label', on ? 'Sound off' : 'Sound on');
+}
+
+// Whether a film is known to have sound: the deck says so, or, for one it doesn't, the phone can tell.
+// (An iPhone lists a film's sound tracks once it knows its length.)
+export const filmHeard = v => !!(v && v.audioTracks && v.audioTracks.length);
+
+// A film muted by anything at all is no longer the one heard.
+document.addEventListener('volumechange', e => { if (e.target === loud && loud.muted) loud = null; }, true);
+
 // Sound never carries on from an app that's been put away.
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') stopSound(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { stopSound(); quietFilm(); } });

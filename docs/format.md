@@ -146,9 +146,10 @@ What they bring into a comment (a card's or a part's) or a deck's notes is a lin
 
 ### Films
 
-`videos` sits beside `images`, on a card or a part. Each is a path, or `{ "src": ..., "poster": ... }`. They play on the card's back muted, looping and inline, and a tap pauses or plays one. The corner button opens one full screen, where it can be scrubbed, stepped frame by frame, slowed to a half or a quarter, zoomed into, drawn on and pinned.
+`videos` sits beside `images`, on a card or a part. Each is a path, or `{ "src": ..., "poster": ... }`. They play on the card's back muted, looping and inline, and a tap pauses or plays one. A film with sound has a sound button in its corner, which turns its sound on (and plays it if it was paused); it has one in the full-screen look too, and on a board's look at one item. The corner button opens one full screen, where it can be scrubbed, stepped frame by frame, slowed to a half or a quarter, zoomed into, drawn on and pinned.
 
-- **src** is the film. The phone wants a small H.264 mp4. `riffle deck` keeps one that's already that and under 2 MB, and turns anything else into one, with no sound, using ffmpeg.
+- **src** is the film. The phone wants an H.264 mp4, with AAC sound if it has any. `riffle deck` keeps one that's already that, under 12 MB and no bigger than 1920 on its long side, and turns anything else into one using ffmpeg: 1920 at CRF 23, stepping down in size and quality only until it fits 12 MB, its sound kept as AAC (128 kbps if it has to be made again). A sound track that's only silence is dropped. It says what each card's films weigh, and how many have sound.
+- **sound** is set by `riffle deck` when the film has sound (`"filmSound": true` on a board item with a film), and puts the sound button on it. Don't write it by hand.
 - **poster** is a still for before it plays, and for tiles. `riffle deck` makes one from early in the film, in `img/poster/`, or shrinks one you give like any picture. Without ffmpeg there's no poster, and the phone shows the film's first frame.
 - **fps** is the film's frame rate, which `riffle deck` reads from the film and writes here, so the phone can step it frame by frame from the first tap. You never write it. A film without it, as every deck sent before 0.15.0 has, gets it measured on the phone as it plays. On a board, it sits on the item, beside `video`.
 - **sides** names the views of a film that shows several side by side, from left to right: `"sides": ["Before", "After"]`. It's only for you: `riffle pins` then says which view a pin is in, by name.
@@ -156,7 +157,7 @@ What they bring into a comment (a card's or a part's) or a deck's notes is a lin
 
 ### Sound
 
-`audio` sits beside `images` and `videos`, on a card or a part. Each is a path, or `{ "src": ..., "label": ... }` to give the clip a name. On the card's back a clip is a play button with a bar that fills as it plays. Nothing plays by itself: a tap plays it and another pauses it, only one plays at a time, and leaving the card stops it. Films stay silent, so sound only ever comes from `audio`.
+`audio` sits beside `images` and `videos`, on a card or a part. Each is a path, or `{ "src": ..., "label": ... }` to give the clip a name. On the card's back a clip is a play button with a bar that fills as it plays. Nothing plays by itself: a tap plays it and another pauses it, only one plays at a time, and leaving the card stops it. A film's own sound plays from its sound button instead: one thing is heard at a time, so a clip started mutes the film, and a film's sound turned on stops the clip.
 
 - **src** is the clip. The phone wants a small AAC `.m4a` or an MP3. `riffle deck` keeps one that's already that and under half a megabyte, and turns anything else into mono AAC at about 64 kbps, using ffmpeg. It puts the clip in the pack's `audio/` folder, and says what each card's clips weigh.
 - **label** names it on the card. Without one it's "Sound", numbered when there are several.
